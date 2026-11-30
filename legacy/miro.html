@@ -1,0 +1,1425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Miro Clone · Offline Whiteboard Pro</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz@14..32&display=swap" rel="stylesheet">
+<style>
+  body { font-family:'Inter',sans-serif; margin:0; overflow:hidden; background:#f1f5f9; }
+  #viewport { position:fixed; inset:0; overflow:hidden; cursor:default; touch-action:none; }
+  #world { position:absolute; top:0; left:0; width:0; height:0; transform-origin:0 0; }
+  #worldCanvas { position:absolute; top:0; left:0; display:block; }
+  #connectorLayer { position:absolute; top:0; left:0; overflow:visible; pointer-events:none; }
+  #objLayer { position:absolute; top:0; left:0; width:0; height:0; }
+  #objLayer > * { position:absolute; }
+
+  .sticky {
+    position:absolute; min-width:140px; padding:10px; border-radius:4px;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); font-size:14px; line-height:1.3;
+    color:#1f2937; outline:none; word-wrap:break-word; white-space:pre-wrap;
+    cursor:move; user-select:none; box-sizing:border-box;
+  }
+  .sticky[contenteditable="true"] { cursor:text; user-select:text; }
+  .textbox {
+    position:absolute; min-width:60px; padding:4px 6px; border-radius:4px;
+    font-size:18px; color:#111827; outline:none; cursor:move; user-select:none;
+    white-space:pre-wrap; word-wrap:break-word; box-sizing:border-box;
+  }
+  .textbox[contenteditable="true"] {
+    cursor:text; user-select:text; background:rgba(255,255,255,.6);
+    box-shadow:0 0 0 2px #3b82f6;
+  }
+  .imagebox {
+    position:absolute; border-radius:4px; overflow:hidden; cursor:move;
+    box-shadow:0 4px 14px rgba(0,0,0,.15);
+  }
+  .imagebox img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+
+  .frame {
+    position:absolute; border:2px dashed #94a3b8; border-radius:8px;
+    background:rgba(148,163,184,.06); cursor:move; box-sizing:border-box;
+  }
+  .frame-label {
+    position:absolute; top:-26px; left:8px; font-size:12px; font-weight:600;
+    color:#475569; background:#fff; padding:2px 8px; border-radius:4px;
+    box-shadow:0 1px 4px rgba(0,0,0,.08); cursor:text; white-space:nowrap;
+  }
+
+  .selected { box-shadow:0 0 0 2px #3b82f6, 0 6px 18px rgba(0,0,0,.18) !important; }
+
+  .handle {
+    position:absolute; width:10px; height:10px; background:#fff;
+    border:2px solid #3b82f6; border-radius:50%; z-index:20;
+  }
+  .handle-br { right:-5px; bottom:-5px; cursor:nwse-resize; }
+  .handle-b  { left:50%; bottom:-5px; margin-left:-5px; cursor:ns-resize; }
+  .handle-r  { top:50%; right:-5px; margin-top:-5px; cursor:ew-resize; }
+  .handle-tl { left:-5px; top:-5px; cursor:nwse-resize; }
+
+  .marquee {
+    position:fixed; border:1.5px solid #3b82f6; background:rgba(59,130,246,.08);
+    pointer-events:none; z-index:100;
+  }
+
+  .tool-btn { transition:all .12s ease; }
+  .tool-btn:hover { transform:scale(1.05); background-color:#e2e8f0; }
+  .tool-btn.active { background-color:#3b82f6 !important; color:#fff !important; box-shadow:0 4px 12px rgba(59,130,246,.3); }
+  .color-swatch { transition:transform .1s ease; border:2px solid transparent; }
+  .color-swatch:hover { transform:scale(1.1); }
+  .color-swatch.active { border-color:#1e293b; box-shadow:0 0 0 2px #fff,0 0 0 4px #1e293b; }
+  input[type=range]{ -webkit-appearance:none; background:transparent; }
+  input[type=range]::-webkit-slider-runnable-track{ height:6px; background:#cbd5e1; border-radius:999px; }
+  input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; width:18px; height:18px; border-radius:50%; background:#3b82f6; margin-top:-6px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,.2); }
+
+  /* Connection attach points */
+  .attach-point {
+    position:absolute; width:12px; height:12px; background:#3b82f6;
+    border:2px solid #fff; border-radius:50%; box-shadow:0 1px 4px rgba(0,0,0,.3);
+    cursor:crosshair; z-index:30; opacity:0; transition:opacity .15s;
+  }
+  .attach-point.show { opacity:1; }
+  .attach-point:hover { transform:scale(1.3); }
+
+  .context-menu {
+    position:fixed; background:#fff; border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,.18);
+    padding:4px; z-index:1000; min-width:160px; border:1px solid #e2e8f0;
+  }
+  .context-menu button {
+    display:flex; align-items:center; gap:8px; width:100%; padding:7px 10px;
+    font-size:13px; color:#334155; border-radius:6px; text-align:left; background:none; border:none; cursor:pointer;
+  }
+  .context-menu button:hover { background:#f1f5f9; }
+  .context-menu .sep { height:1px; background:#e2e8f0; margin:4px 6px; }
+
+  #toast {
+    position:fixed; bottom:80px; left:50%; transform:translateX(-50%);
+    background:#1e293b; color:#fff; padding:8px 16px; border-radius:8px;
+    font-size:13px; z-index:2000; opacity:0; transition:opacity .2s; pointer-events:none;
+  }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+
+<div id="viewport">
+  <div id="world">
+    <canvas id="worldCanvas"></canvas>
+    <svg id="connectorLayer" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="objLayer"></div>
+  </div>
+</div>
+
+<!-- Top toolbar -->
+<div class="fixed top-3 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur-md shadow-xl rounded-2xl px-2 py-1.5 flex items-center gap-1 border border-gray-200 z-50 flex-wrap max-w-[98vw]">
+  <button data-tool="select" class="tool-btn active w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Select (V)"><i class="fas fa-mouse-pointer"></i></button>
+  <button data-tool="pan" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Pan (H)"><i class="fas fa-hand-paper"></i></button>
+  <div class="w-px h-7 bg-gray-300 mx-0.5"></div>
+  <button data-tool="pen" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Pen (P)"><i class="fas fa-pen"></i></button>
+  <button data-tool="eraser" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Eraser (E)"><i class="fas fa-eraser"></i></button>
+  <div class="w-px h-7 bg-gray-300 mx-0.5"></div>
+  <button data-tool="sticky" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Sticky note (S)"><i class="fas fa-sticky-note"></i></button>
+  <button data-tool="text" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Text (T)"><i class="fas fa-font"></i></button>
+  <button data-tool="rect" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Rectangle (R)"><i class="fas fa-square"></i></button>
+  <button data-tool="ellipse" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Ellipse (O)"><i class="fas fa-circle"></i></button>
+  <button data-tool="arrow" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Arrow (A)"><i class="fas fa-arrow-right"></i></button>
+  <button data-tool="connect" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Connect objects (C)"><i class="fas fa-link"></i></button>
+  <button data-tool="frame" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Frame (F)"><i class="fas fa-vector-square"></i></button>
+  <button data-tool="image" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Insert image (I)"><i class="fas fa-image"></i></button>
+  <div class="w-px h-7 bg-gray-300 mx-0.5"></div>
+  <div class="flex items-center gap-1 px-1" id="colorGroup">
+    <button class="color-swatch active w-6 h-6 rounded-full" data-color="#000000" style="background:#000"></button>
+    <button class="color-swatch w-6 h-6 rounded-full" data-color="#ef4444" style="background:#ef4444"></button>
+    <button class="color-swatch w-6 h-6 rounded-full" data-color="#3b82f6" style="background:#3b82f6"></button>
+    <button class="color-swatch w-6 h-6 rounded-full" data-color="#22c55e" style="background:#22c55e"></button>
+    <button class="color-swatch w-6 h-6 rounded-full" data-color="#eab308" style="background:#eab308"></button>
+    <button class="color-swatch w-6 h-6 rounded-full" data-color="#a855f7" style="background:#a855f7"></button>
+    <button class="color-swatch w-6 h-6 rounded-full" data-color="#fef08a" style="background:#fef08a"></button>
+  </div>
+  <div class="w-px h-7 bg-gray-300 mx-0.5"></div>
+  <div class="flex items-center gap-1.5 px-1">
+    <span class="text-[10px] font-medium text-gray-500">Size</span>
+    <input type="range" id="strokeWidth" min="1" max="20" value="3" class="w-16">
+    <span id="strokeWidthValue" class="text-[10px] font-mono text-gray-600 w-4">3</span>
+  </div>
+  <div class="w-px h-7 bg-gray-300 mx-0.5"></div>
+  <button id="undoBtn" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Undo (Ctrl+Z)"><i class="fas fa-undo"></i></button>
+  <button id="redoBtn" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Redo (Ctrl+Shift+Z)"><i class="fas fa-redo"></i></button>
+  <button id="clearBtn" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Clear board"><i class="fas fa-trash-alt text-red-500"></i></button>
+  <button id="exportBtn" class="tool-btn w-9 h-9 flex items-center justify-center rounded-xl text-gray-700" title="Export PNG"><i class="fas fa-download"></i></button>
+</div>
+
+<!-- Zoom controls -->
+<div class="fixed bottom-6 right-6 bg-white/95 backdrop-blur-md shadow-xl rounded-xl px-2 py-1.5 flex items-center gap-1 border border-gray-200 z-50">
+  <button id="zoomOut" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700"><i class="fas fa-minus text-xs"></i></button>
+  <span id="zoomLabel" class="text-xs font-mono w-12 text-center text-gray-700">100%</span>
+  <button id="zoomIn" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700"><i class="fas fa-plus text-xs"></i></button>
+  <button id="zoomReset" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 ml-1" title="Reset view"><i class="fas fa-compress text-xs"></i></button>
+</div>
+
+<!-- Hint -->
+<div class="fixed bottom-6 left-6 text-xs bg-white/80 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-sm border border-gray-200 text-gray-600 z-50 max-w-[60vw]">
+  <i class="fas fa-info-circle mr-1 text-blue-500"></i>
+  <span id="hintText">Select objects · Shift+click for multi-select · Drag to move</span>
+</div>
+
+<div id="toast"></div>
+<input type="file" id="imageInput" accept="image/*" style="display:none">
+
+<script>
+(function () {
+'use strict';
+
+// ============================================================
+// DOM refs
+// ============================================================
+const viewport = document.getElementById('viewport');
+const world = document.getElementById('world');
+const worldCanvas = document.getElementById('worldCanvas');
+const ctx = worldCanvas.getContext('2d');
+const objLayer = document.getElementById('objLayer');
+const connectorLayer = document.getElementById('connectorLayer');
+const imageInput = document.getElementById('imageInput');
+
+const WORLD_W = 12000, WORLD_H = 12000;
+
+// ============================================================
+// State
+// ============================================================
+const state = {
+  tool: 'select',
+  color: '#000000',
+  size: 3,
+  scale: 1, panX: 0, panY: 0,
+  objects: [],
+  connectors: [],
+  selectedIds: new Set(),
+  drawing: false,
+  dragging: false,
+  dragStart: null,
+  dragSnapshots: null,
+  panning: false,
+  panStart: null,
+  marquee: null,
+  resizing: null,
+  connectorDraft: null,
+  connectFrom: null,
+  history: [],
+  historyIndex: -1,
+  nextId: 1,
+  clipboard: null,
+  lastMouseWorld: { x: 0, y: 0 }
+};
+
+// ============================================================
+// Canvas setup
+// ============================================================
+function setupWorld() {
+  const dpr = window.devicePixelRatio || 1;
+  worldCanvas.width = WORLD_W * dpr;
+  worldCanvas.height = WORLD_H * dpr;
+  worldCanvas.style.width = WORLD_W + 'px';
+  worldCanvas.style.height = WORLD_H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  world.style.width = WORLD_W + 'px';
+  world.style.height = WORLD_H + 'px';
+  connectorLayer.setAttribute('width', WORLD_W);
+  connectorLayer.setAttribute('height', WORLD_H);
+  connectorLayer.setAttribute('viewBox', `0 0 ${WORLD_W} ${WORLD_H}`);
+  connectorLayer.style.width = WORLD_W + 'px';
+  connectorLayer.style.height = WORLD_H + 'px';
+}
+setupWorld();
+
+// ============================================================
+// View transform
+// ============================================================
+function applyView() {
+  world.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.scale})`;
+  document.getElementById('zoomLabel').textContent = Math.round(state.scale * 100) + '%';
+}
+applyView();
+
+function screenToWorld(sx, sy) {
+  return { x: (sx - state.panX) / state.scale, y: (sy - state.panY) / state.scale };
+}
+function worldToScreen(wx, wy) {
+  return { x: wx * state.scale + state.panX, y: wy * state.scale + state.panY };
+}
+function zoomAt(sx, sy, factor) {
+  const before = screenToWorld(sx, sy);
+  state.scale = Math.min(4, Math.max(0.15, state.scale * factor));
+  const after = screenToWorld(sx, sy);
+  state.panX += (after.x - before.x) * state.scale;
+  state.panY += (after.y - before.y) * state.scale;
+  applyView();
+}
+
+// ============================================================
+// Utilities
+// ============================================================
+function uid() { return 'o' + (state.nextId++); }
+function getObject(id) { return state.objects.find(o => o.id === id); }
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+// ============================================================
+// History
+// ============================================================
+function snapshot() {
+  return JSON.stringify({ objects: state.objects, connectors: state.connectors });
+}
+function pushHistory() {
+  const snap = snapshot();
+  if (state.historyIndex >= 0 && state.history[state.historyIndex] === snap) return;
+  state.history = state.history.slice(0, state.historyIndex + 1);
+  state.history.push(snap);
+  if (state.history.length > 100) state.history.shift();
+  state.historyIndex = state.history.length - 1;
+  saveLocal();
+}
+function restore(snap) {
+  const data = JSON.parse(snap);
+  state.objects = data.objects || [];
+  state.connectors = data.connectors || [];
+  let maxId = 0;
+  state.objects.forEach(o => { const n = parseInt(o.id.replace('o','')) || 0; if (n > maxId) maxId = n; });
+  state.nextId = Math.max(state.nextId, maxId + 1);
+  state.selectedIds.clear();
+  render();
+}
+function undo() { if (state.historyIndex > 0) { state.historyIndex--; restore(state.history[state.historyIndex]); saveLocal(); } }
+function redo() { if (state.historyIndex < state.history.length - 1) { state.historyIndex++; restore(state.history[state.historyIndex]); saveLocal(); } }
+
+// ============================================================
+// Persistence
+// ============================================================
+const STORAGE_KEY = 'miro-lite-board-v2';
+function saveLocal() { try { localStorage.setItem(STORAGE_KEY, snapshot()); } catch (e) {} }
+function loadLocal() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const data = JSON.parse(raw);
+      state.objects = data.objects || [];
+      state.connectors = data.connectors || [];
+      let maxId = 0;
+      state.objects.forEach(o => { const n = parseInt(o.id.replace('o','')) || 0; if (n > maxId) maxId = n; });
+      state.nextId = Math.max(state.nextId, maxId + 1);
+      state.history = [raw];
+      state.historyIndex = 0;
+    }
+  } catch (e) {}
+}
+loadLocal();
+
+// ============================================================
+// Bounding box helpers
+// ============================================================
+function getObjectBounds(obj) {
+  if (obj.type === 'stroke') {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    obj.points.forEach(p => {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    });
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
+  if (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'arrow') {
+    return {
+      x: Math.min(obj.x, obj.x + obj.w),
+      y: Math.min(obj.y, obj.y + obj.h),
+      w: Math.abs(obj.w), h: Math.abs(obj.h)
+    };
+  }
+  // sticky, text, image, frame
+  return { x: obj.x, y: obj.y, w: obj.w || 160, h: obj.h || 120 };
+}
+
+function getObjectCenter(obj) {
+  const b = getObjectBounds(obj);
+  return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+}
+
+// ============================================================
+// Rendering
+// ============================================================
+function render() {
+  const dpr = window.devicePixelRatio || 1;
+  ctx.save();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0, 0, worldCanvas.width, worldCanvas.height);
+  ctx.restore();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Draw frames (behind everything, on canvas)
+  state.objects.filter(o => o.type === 'frame').forEach(obj => {
+    ctx.save();
+    ctx.strokeStyle = state.selectedIds.has(obj.id) ? '#3b82f6' : '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(148,163,184,0.06)';
+    ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+    ctx.restore();
+  });
+
+  // Draw canvas-type objects
+  state.objects.forEach(obj => {
+    if (obj.type === 'stroke') {
+      ctx.strokeStyle = obj.color;
+      ctx.lineWidth = obj.size;
+      ctx.beginPath();
+      if (obj.points.length === 1) {
+        ctx.arc(obj.points[0].x, obj.points[0].y, obj.size / 2, 0, Math.PI * 2);
+        ctx.fillStyle = obj.color;
+        ctx.fill();
+      } else {
+        ctx.moveTo(obj.points[0].x, obj.points[0].y);
+        for (let i = 1; i < obj.points.length; i++) ctx.lineTo(obj.points[i].x, obj.points[i].y);
+        ctx.stroke();
+      }
+    } else if (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'arrow') {
+      drawShape(ctx, obj);
+    }
+  });
+
+  if (state.connectorDraft) {
+    drawArrow(ctx, state.connectorDraft.x1, state.connectorDraft.y1,
+              state.connectorDraft.x2, state.connectorDraft.y2,
+              state.connectorDraft.color || '#3b82f6', 2);
+  }
+
+  renderConnectors();
+  renderDomObjects();
+  renderAttachPoints();
+  renderHandles();
+  updateHint();
+}
+
+function drawShape(ctx, obj) {
+  ctx.save();
+  ctx.strokeStyle = state.selectedIds.has(obj.id) ? '#3b82f6' : obj.color;
+  ctx.lineWidth = obj.size;
+  if (obj.type === 'rect') {
+    const x = Math.min(obj.x, obj.x + obj.w);
+    const y = Math.min(obj.y, obj.y + obj.h);
+    if (obj.fill) { ctx.fillStyle = obj.fill; ctx.fillRect(x, y, Math.abs(obj.w), Math.abs(obj.h)); }
+    ctx.strokeRect(x, y, Math.abs(obj.w), Math.abs(obj.h));
+  } else if (obj.type === 'ellipse') {
+    const cx = obj.x + obj.w / 2, cy = obj.y + obj.h / 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.abs(obj.w / 2), Math.abs(obj.h / 2), 0, 0, Math.PI * 2);
+    if (obj.fill) { ctx.fillStyle = obj.fill; ctx.fill(); }
+    ctx.stroke();
+  } else if (obj.type === 'arrow') {
+    drawArrow(ctx, obj.x, obj.y, obj.x + obj.w, obj.y + obj.h, state.selectedIds.has(obj.id) ? '#3b82f6' : obj.color, obj.size);
+  }
+  ctx.restore();
+}
+
+function drawArrow(ctx, x1, y1, x2, y2, color, size) {
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  const headLen = Math.max(10, size * 3.5);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = size;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 7), y2 - headLen * Math.sin(angle - Math.PI / 7));
+  ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 7), y2 - headLen * Math.sin(angle + Math.PI / 7));
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+// ============================================================
+// Connectors (SVG)
+// ============================================================
+function renderConnectors() {
+  connectorLayer.innerHTML = `
+    <defs>
+      <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+        <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+      </marker>
+    </defs>`;
+  state.connectors.forEach(c => {
+    const from = getObject(c.from);
+    const to = getObject(c.to);
+    if (!from || !to) return;
+    const p1 = getObjectCenter(from);
+    const p2 = getObjectCenter(to);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    // curved bezier
+    const mx = (p1.x + p2.x) / 2;
+    const d = `M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`;
+    path.setAttribute('d', d);
+    path.setAttribute('stroke', c.color || '#64748b');
+    path.setAttribute('stroke-width', c.size || 2);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('marker-end', 'url(#arrowhead)');
+    connectorLayer.appendChild(path);
+  });
+}
+
+// ============================================================
+// DOM objects
+// ============================================================
+function renderDomObjects() {
+  const currentIds = new Set(state.objects.map(o => o.id));
+  Array.from(objLayer.children).forEach(child => {
+    if (!currentIds.has(child.id)) objLayer.removeChild(child);
+  });
+
+  state.objects.forEach(obj => {
+    if (obj.type === 'sticky' || obj.type === 'text' || obj.type === 'image' || obj.type === 'frame') {
+      let el = document.getElementById(obj.id);
+      if (!el) el = createDomFor(obj);
+      if (!el) return;
+      updateDomFor(el, obj);
+    }
+  });
+
+  // z-order
+  state.objects.forEach(obj => {
+    const el = document.getElementById(obj.id);
+    if (el) objLayer.appendChild(el);
+  });
+}
+
+function createDomFor(obj) {
+  let el;
+  if (obj.type === 'sticky') {
+    el = document.createElement('div');
+    el.className = 'sticky';
+    el.contentEditable = 'false';
+    el.addEventListener('dblclick', (e) => { e.stopPropagation(); startEditing(el, obj); });
+    el.addEventListener('mousedown', (e) => {
+      if (el.contentEditable === 'true') return;
+      e.stopPropagation();
+      handleObjectMouseDown(e, obj);
+    });
+  } else if (obj.type === 'text') {
+    el = document.createElement('div');
+    el.className = 'textbox';
+    el.contentEditable = 'false';
+    el.addEventListener('dblclick', (e) => { e.stopPropagation(); startEditing(el, obj); });
+    el.addEventListener('mousedown', (e) => {
+      if (el.contentEditable === 'true') return;
+      e.stopPropagation();
+      handleObjectMouseDown(e, obj);
+    });
+  } else if (obj.type === 'image') {
+    el = document.createElement('div');
+    el.className = 'imagebox';
+    el.innerHTML = '<img src="" alt="">';
+    el.addEventListener('mousedown', (e) => { e.stopPropagation(); handleObjectMouseDown(e, obj); });
+  } else if (obj.type === 'frame') {
+    el = document.createElement('div');
+    el.className = 'frame';
+    el.style.background = 'transparent';
+    el.style.border = 'none';
+    el.style.boxShadow = 'none';
+    el.style.pointerEvents = 'none'; // let canvas handle; label is clickable
+    const label = document.createElement('div');
+    label.className = 'frame-label';
+    label.contentEditable = 'false';
+    label.textContent = obj.name || 'Frame';
+    label.style.pointerEvents = 'auto';
+    label.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      label.contentEditable = 'true';
+      label.focus();
+      const finish = () => {
+        label.contentEditable = 'false';
+        obj.name = label.textContent || 'Frame';
+        pushHistory();
+        label.removeEventListener('blur', finish);
+      };
+      label.addEventListener('blur', finish);
+    });
+    label.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      selectObject(obj.id, e.shiftKey);
+      startDrag(e, obj);
+    });
+    el.appendChild(label);
+    // frame body clickable via canvas hit test
+  }
+  el.id = obj.id;
+  objLayer.appendChild(el);
+  return el;
+}
+
+function updateDomFor(el, obj) {
+  el.style.left = obj.x + 'px';
+  el.style.top = obj.y + 'px';
+  if (obj.type === 'sticky') {
+    el.style.width = (obj.w || 160) + 'px';
+    el.style.minHeight = (obj.h || 120) + 'px';
+    el.style.backgroundColor = obj.fill || '#fef08a';
+    el.style.color = obj.textColor || '#1f2937';
+    if (el.contentEditable !== 'true' && el.textContent !== (obj.text || '')) el.textContent = obj.text || '';
+  } else if (obj.type === 'text') {
+    el.style.width = (obj.w || 160) + 'px';
+    el.style.minHeight = (obj.h || 40) + 'px';
+    el.style.color = obj.color || '#111827';
+    el.style.fontSize = (obj.fontSize || 18) + 'px';
+    if (el.contentEditable !== 'true' && el.textContent !== (obj.text || '')) el.textContent = obj.text || '';
+  } else if (obj.type === 'image') {
+    el.style.width = (obj.w || 200) + 'px';
+    el.style.height = (obj.h || 150) + 'px';
+    const img = el.querySelector('img');
+    if (img.src !== obj.src) img.src = obj.src || '';
+  } else if (obj.type === 'frame') {
+    el.style.left = (obj.x - 2) + 'px';
+    el.style.top = (obj.y - 2) + 'px';
+    el.style.width = (obj.w + 4) + 'px';
+    el.style.height = (obj.h + 4) + 'px';
+    const label = el.querySelector('.frame-label');
+    if (label && label.contentEditable !== 'true') label.textContent = obj.name || 'Frame';
+  }
+  el.classList.toggle('selected', state.selectedIds.has(obj.id));
+  if (state.selectedIds.has(obj.id)) {
+    el.style.boxShadow = '0 0 0 2px #3b82f6, 0 6px 18px rgba(0,0,0,.18)';
+  } else if (obj.type === 'sticky') {
+    el.style.boxShadow = '0 6px 18px rgba(0,0,0,.18)';
+  } else if (obj.type === 'image') {
+    el.style.boxShadow = '0 4px 14px rgba(0,0,0,.15)';
+  } else {
+    el.style.boxShadow = '';
+  }
+}
+
+function startEditing(el, obj) {
+  el.contentEditable = 'true';
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  const finish = () => {
+    el.contentEditable = 'false';
+    obj.text = el.textContent;
+    pushHistory();
+    render();
+    el.removeEventListener('blur', finish);
+    el.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') el.blur();
+    e.stopPropagation();
+  };
+  el.addEventListener('blur', finish);
+  el.addEventListener('keydown', onKey);
+}
+
+// ============================================================
+// Attach points & handles
+// ============================================================
+function renderAttachPoints() {
+  // Remove old
+  document.querySelectorAll('.attach-point').forEach(n => n.remove());
+  if (state.tool !== 'connect') return;
+  state.selectedIds.forEach(id => {
+    const obj = getObject(id);
+    if (!obj) return;
+    const b = getObjectBounds(obj);
+    const points = [
+      { x: b.x + b.w/2, y: b.y },
+      { x: b.x + b.w, y: b.y + b.h/2 },
+      { x: b.x + b.w/2, y: b.y + b.h },
+      { x: b.x, y: b.y + b.h/2 }
+    ];
+    points.forEach((p, i) => {
+      const dot = document.createElement('div');
+      dot.className = 'attach-point show';
+      dot.style.left = (p.x - 6) + 'px';
+      dot.style.top = (p.y - 6) + 'px';
+      dot.dataset.objId = id;
+      dot.dataset.pointIndex = i;
+      dot.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        state.connectFrom = { id, point: p };
+        state.connectorDraft = { x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: '#3b82f6' };
+        const onMove = (ev) => {
+          const wp = screenToWorld(ev.clientX, ev.clientY);
+          state.connectorDraft.x2 = wp.x;
+          state.connectorDraft.y2 = wp.y;
+          render();
+        };
+        const onUp = (ev) => {
+          // find target object under cursor
+          const wp = screenToWorld(ev.clientX, ev.clientY);
+          const target = findObjectAtPoint(wp.x, wp.y);
+          if (target && target.id !== id) {
+            state.connectors.push({
+              id: 'c' + Date.now(),
+              from: id, to: target.id,
+              color: '#64748b', size: 2
+            });
+            pushHistory();
+          }
+          state.connectorDraft = null;
+          state.connectFrom = null;
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          render();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+      objLayer.appendChild(dot);
+    });
+  });
+}
+
+function renderHandles() {
+  document.querySelectorAll('.handle').forEach(n => n.remove());
+  if (state.selectedIds.size !== 1) return;
+  const id = Array.from(state.selectedIds)[0];
+  const obj = getObject(id);
+  if (!obj || obj.type === 'stroke') return;
+  const b = getObjectBounds(obj);
+  const handles = [
+    { cls: 'handle-br', x: b.x + b.w, y: b.y + b.h },
+    { cls: 'handle-b',  x: b.x + b.w/2, y: b.y + b.h },
+    { cls: 'handle-r',  x: b.x + b.w, y: b.y + b.h/2 },
+    { cls: 'handle-tl', x: b.x, y: b.y }
+  ];
+  handles.forEach(h => {
+    const el = document.createElement('div');
+    el.className = 'handle ' + h.cls;
+    el.style.left = (h.x - 5) + 'px';
+    el.style.top = (h.y - 5) + 'px';
+    el.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      startResize(e, obj, h.cls);
+    });
+    objLayer.appendChild(el);
+  });
+}
+
+function startResize(e, obj, cls) {
+  const start = screenToWorld(e.clientX, e.clientY);
+  const orig = getObjectBounds(obj);
+  const origX = obj.x, origY = obj.y, origW = obj.w, origH = obj.h;
+  const onMove = (ev) => {
+    const cur = screenToWorld(ev.clientX, ev.clientY);
+    let dx = cur.x - start.x, dy = cur.y - start.y;
+    if (cls === 'handle-br') {
+      obj.w = Math.max(40, origW + dx);
+      obj.h = Math.max(40, origH + dy);
+    } else if (cls === 'handle-b') {
+      obj.h = Math.max(40, origH + dy);
+    } else if (cls === 'handle-r') {
+      obj.w = Math.max(40, origW + dx);
+    } else if (cls === 'handle-tl') {
+      const newW = Math.max(40, origW - dx);
+      const newH = Math.max(40, origH - dy);
+      obj.x = origX + (origW - newW);
+      obj.y = origY + (origH - newH);
+      obj.w = newW; obj.h = newH;
+    }
+    render();
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    pushHistory();
+    render();
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+// ============================================================
+// Hit test
+// ============================================================
+function findObjectAtPoint(wx, wy) {
+  // Reverse order (topmost first)
+  for (let i = state.objects.length - 1; i >= 0; i--) {
+    const obj = state.objects[i];
+    if (obj.type === 'frame') continue; // frames are containers
+    const b = getObjectBounds(obj);
+    if (wx >= b.x - 4 && wx <= b.x + b.w + 4 && wy >= b.y - 4 && wy <= b.y + b.h + 4) {
+      return obj;
+    }
+    if (obj.type === 'stroke') {
+      // more precise: check near points
+      const hit = obj.points.some(p => Math.hypot(p.x - wx, p.y - wy) < 10);
+      if (hit) return obj;
+    }
+  }
+  return null;
+}
+
+// ============================================================
+// Selection
+// ============================================================
+function selectObject(id, add) {
+  if (!add) state.selectedIds.clear();
+  if (id === null) { render(); return; }
+  if (add && state.selectedIds.has(id)) state.selectedIds.delete(id);
+  else state.selectedIds.add(id);
+  render();
+}
+
+function clearSelection() {
+  state.selectedIds.clear();
+  render();
+}
+
+function deleteSelected() {
+  if (state.selectedIds.size === 0) return;
+  state.objects = state.objects.filter(o => !state.selectedIds.has(o.id));
+  state.connectors = state.connectors.filter(c => !state.selectedIds.has(c.from) && !state.selectedIds.has(c.to));
+  state.selectedIds.clear();
+  pushHistory();
+  render();
+}
+
+// ============================================================
+// Dragging objects
+// ============================================================
+function handleObjectMouseDown(e, obj) {
+  if (state.tool === 'connect') return;
+  if (state.tool === 'pan') return;
+  const add = e.shiftKey;
+  if (!state.selectedIds.has(obj.id)) {
+    selectObject(obj.id, add);
+  } else if (add) {
+    selectObject(obj.id, true);
+  }
+  startDrag(e, obj);
+}
+
+function startDrag(e, primaryObj) {
+  // Start dragging all selected objects
+  if (!state.selectedIds.has(primaryObj.id)) {
+    selectObject(primaryObj.id);
+  }
+  const startW = screenToWorld(e.clientX, e.clientY);
+  const snapshots = Array.from(state.selectedIds).map(id => {
+    const o = getObject(id);
+    return o ? { id, x: o.x, y: o.y } : null;
+  }).filter(Boolean);
+  const onMove = (ev) => {
+    const cur = screenToWorld(ev.clientX, ev.clientY);
+    const dx = cur.x - startW.x, dy = cur.y - startW.y;
+    snapshots.forEach(s => {
+      const o = getObject(s.id);
+      if (o) { o.x = s.x + dx; o.y = s.y + dy; }
+    });
+    render();
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    pushHistory();
+    render();
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+// ============================================================
+// Marquee selection
+// ============================================================
+function startMarquee(e) {
+  const start = { x: e.clientX, y: e.clientY };
+  const rect = document.createElement('div');
+  rect.className = 'marquee';
+  document.body.appendChild(rect);
+  const onMove = (ev) => {
+    const x = Math.min(start.x, ev.clientX), y = Math.min(start.y, ev.clientY);
+    const w = Math.abs(ev.clientX - start.x), h = Math.abs(ev.clientY - start.y);
+    rect.style.left = x + 'px';
+    rect.style.top = y + 'px';
+    rect.style.width = w + 'px';
+    rect.style.height = h + 'px';
+  };
+  const onUp = (ev) => {
+    document.body.removeChild(rect);
+    const x = Math.min(start.x, ev.clientX), y = Math.min(start.y, ev.clientY);
+    const w = Math.abs(ev.clientX - start.x), h = Math.abs(ev.clientY - start.y);
+    if (w > 4 || h > 4) {
+      const wp1 = screenToWorld(x, y);
+      const wp2 = screenToWorld(x + w, y + h);
+      if (!ev.shiftKey) state.selectedIds.clear();
+      state.objects.forEach(o => {
+        if (o.type === 'frame') return;
+        const b = getObjectBounds(o);
+        if (b.x >= wp1.x && b.y >= wp1.y && b.x + b.w <= wp2.x && b.y + b.h <= wp2.y) {
+          state.selectedIds.add(o.id);
+        }
+      });
+      render();
+    }
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+// ============================================================
+// Eraser
+// ============================================================
+function eraseAt(wx, wy) {
+  const r = 15;
+  let removed = false;
+  state.objects = state.objects.filter(obj => {
+    if (obj.type === 'stroke') {
+      const hit = obj.points.some(p => Math.hypot(p.x - wx, p.y - wy) < r + obj.size);
+      if (hit) { removed = true; return false; }
+    } else if (obj.type === 'rect' || obj.type === 'ellipse') {
+      const b = getObjectBounds(obj);
+      if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
+        removed = true; return false;
+      }
+    }
+    return true;
+  });
+  const ids = new Set(state.objects.map(o => o.id));
+  const prevLen = state.connectors.length;
+  state.connectors = state.connectors.filter(c => ids.has(c.from) && ids.has(c.to));
+  if (removed || prevLen !== state.connectors.length) { pushHistory(); render(); }
+}
+
+// ============================================================
+// Mouse events on viewport
+// ============================================================
+let spaceDown = false;
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !e.target.isContentEditable) {
+    spaceDown = true;
+    viewport.style.cursor = 'grab';
+    e.preventDefault();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) redo(); else undo();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && state.selectedIds.size && !e.target.isContentEditable) {
+    e.preventDefault();
+    state.clipboard = JSON.stringify(state.objects.filter(o => state.selectedIds.has(o.id)));
+    toast('Copied ' + state.selectedIds.size + ' object(s)');
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && state.clipboard && !e.target.isContentEditable) {
+    e.preventDefault();
+    const objs = JSON.parse(state.clipboard);
+    const newIds = {};
+    objs.forEach(o => {
+      const oldId = o.id;
+      o.id = uid();
+      newIds[oldId] = o.id;
+      o.x += 30; o.y += 30;
+      state.objects.push(o);
+    });
+    state.selectedIds.clear();
+    Object.values(newIds).forEach(id => state.selectedIds.add(id));
+    pushHistory();
+    render();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !e.target.isContentEditable) {
+    e.preventDefault();
+    state.selectedIds.clear();
+    state.objects.forEach(o => { if (o.type !== 'frame') state.selectedIds.add(o.id); });
+    render();
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (state.selectedIds.size && !e.target.isContentEditable) {
+      e.preventDefault();
+      deleteSelected();
+    }
+  }
+  if (!e.target.isContentEditable && !e.ctrlKey && !e.metaKey) {
+    const map = { v:'select', h:'pan', p:'pen', e:'eraser', s:'sticky', t:'text',
+                  r:'rect', o:'ellipse', a:'arrow', c:'connect', f:'frame', i:'image' };
+    const k = e.key.toLowerCase();
+    if (map[k]) setTool(map[k]);
+    if (e.key === 'Escape') { clearSelection(); setTool('select'); }
+  }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    spaceDown = false;
+    viewport.style.cursor = state.tool === 'pan' ? 'grab' : 'default';
+  }
+});
+
+viewport.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 1/1.1;
+  zoomAt(e.clientX, e.clientY, factor);
+}, { passive: false });
+
+viewport.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  if (e.target.closest('.context-menu')) return;
+  closeContextMenu();
+
+  const wp = screenToWorld(e.clientX, e.clientY);
+  state.lastMouseWorld = wp;
+
+  if (state.tool === 'pan' || spaceDown) {
+    state.panning = true;
+    state.panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+    viewport.style.cursor = 'grabbing';
+    return;
+  }
+
+  if (state.tool === 'select') {
+    // Check if we clicked an object
+    const target = findObjectAtPoint(wp.x, wp.y);
+    if (target) {
+      handleObjectMouseDown(e, target);
+    } else if (e.target === viewport || e.target === worldCanvas || e.target === world) {
+      if (!e.shiftKey) clearSelection();
+      startMarquee(e);
+    }
+    return;
+  }
+
+  if (state.tool === 'pen') {
+    state.drawing = true;
+    const stroke = {
+      id: uid(), type: 'stroke', color: state.color, size: state.size,
+      points: [{ x: wp.x, y: wp.y }]
+    };
+    state.objects.push(stroke);
+    state.currentStroke = stroke;
+    render();
+    return;
+  }
+
+  if (state.tool === 'eraser') { eraseAt(wp.x, wp.y); return; }
+
+  if (state.tool === 'sticky') {
+    const fills = ['#fef08a', '#fbcfe8', '#bfdbfe', '#bbf7d0', '#fed7aa', '#ddd6fe'];
+    const fill = state.color === '#000000' ? fills[Math.floor(Math.random() * fills.length)] : state.color;
+    addObject({ id: uid(), type: 'sticky', x: wp.x - 80, y: wp.y - 60, w: 160, h: 120, text: 'New idea', fill });
+    setTool('select');
+    return;
+  }
+
+  if (state.tool === 'text') {
+    addObject({ id: uid(), type: 'text', x: wp.x - 60, y: wp.y - 12, w: 200, h: 40, text: 'Text', color: state.color === '#000000' ? '#111827' : state.color, fontSize: 18 });
+    setTool('select');
+    return;
+  }
+
+  if (state.tool === 'rect' || state.tool === 'ellipse' || state.tool === 'arrow' || state.tool === 'frame') {
+    state.drawing = true;
+    state.shapeStart = { x: wp.x, y: wp.y };
+    const obj = {
+      id: uid(), type: state.tool,
+      x: wp.x, y: wp.y, w: 0, h: 0,
+      color: state.color, size: state.size
+    };
+    if (state.tool === 'frame') { obj.name = 'Frame'; }
+    state.objects.push(obj);
+    state.currentShape = obj;
+    render();
+    return;
+  }
+
+  if (state.tool === 'image') {
+    imageInput.click();
+  }
+});
+
+viewport.addEventListener('mousemove', (e) => {
+  const wp = screenToWorld(e.clientX, e.clientY);
+  state.lastMouseWorld = wp;
+
+  if (state.panning) {
+    state.panX = e.clientX - state.panStart.x;
+    state.panY = e.clientY - state.panStart.y;
+    applyView();
+    return;
+  }
+
+  if (state.drawing) {
+    if (state.tool === 'pen' && state.currentStroke) {
+      state.currentStroke.points.push({ x: wp.x, y: wp.y });
+      render();
+    } else if (state.currentShape) {
+      state.currentShape.w = wp.x - state.shapeStart.x;
+      state.currentShape.h = wp.y - state.shapeStart.y;
+      render();
+    }
+  }
+
+  if (state.tool === 'eraser' && e.buttons === 1) {
+    eraseAt(wp.x, wp.y);
+  }
+});
+
+viewport.addEventListener('mouseup', () => {
+  if (state.panning) {
+    state.panning = false;
+    viewport.style.cursor = state.tool === 'pan' ? 'grab' : 'default';
+  }
+  if (state.drawing) {
+    state.drawing = false;
+    // discard zero-size shapes
+    if (state.currentShape && Math.abs(state.currentShape.w) < 3 && Math.abs(state.currentShape.h) < 3) {
+      state.objects = state.objects.filter(o => o !== state.currentShape);
+    }
+    state.currentStroke = null;
+    state.currentShape = null;
+    pushHistory();
+    render();
+  }
+});
+
+// Right-click context menu
+viewport.addEventListener('contextmenu', (e) => {
+  const wp = screenToWorld(e.clientX, e.clientY);
+  const target = findObjectAtPoint(wp.x, wp.y);
+  if (!target) {
+    if (state.selectedIds.size === 0) return;
+  } else if (!state.selectedIds.has(target.id)) {
+    selectObject(target.id);
+  }
+  e.preventDefault();
+  showContextMenu(e.clientX, e.clientY, target);
+});
+
+function showContextMenu(x, y, obj) {
+  closeContextMenu();
+  const menu = document.createElement('div');
+  menu.className = 'context-menu';
+  menu.style.left = x + 'px';
+  menu.style.top = y + 'px';
+  menu.innerHTML = `
+    <button data-act="delete"><i class="fas fa-trash-alt text-red-500"></i>Delete</button>
+    <button data-act="duplicate"><i class="fas fa-clone text-blue-500"></i>Duplicate</button>
+    <button data-act="bringFront"><i class="fas fa-layer-group text-purple-500"></i>Bring to front</button>
+    <button data-act="sendBack"><i class="fas fa-layer-group text-gray-400"></i>Send to back</button>
+    ${obj && obj.type === 'sticky' ? `<div class="sep"></div>
+      <button data-act="color-yellow"><span style="width:12px;height:12px;background:#fef08a;border-radius:3px;display:inline-block"></span>Yellow</button>
+      <button data-act="color-pink"><span style="width:12px;height:12px;background:#fbcfe8;border-radius:3px;display:inline-block"></span>Pink</button>
+      <button data-act="color-blue"><span style="width:12px;height:12px;background:#bfdbfe;border-radius:3px;display:inline-block"></span>Blue</button>
+      <button data-act="color-green"><span style="width:12px;height:12px;background:#bbf7d0;border-radius:3px;display:inline-block"></span>Green</button>
+      <button data-act="color-orange"><span style="width:12px;height:12px;background:#fed7aa;border-radius:3px;display:inline-block"></span>Orange</button>
+      <button data-act="color-purple"><span style="width:12px;height:12px;background:#ddd6fe;border-radius:3px;display:inline-block"></span>Purple</button>` : ''}
+  `;
+  document.body.appendChild(menu);
+
+  menu.addEventListener('mousedown', (e) => e.stopPropagation());
+  menu.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.act;
+      if (act === 'delete') deleteSelected();
+      else if (act === 'duplicate') duplicateSelected();
+      else if (act === 'bringFront') bringToFront();
+      else if (act === 'sendBack') sendToBack();
+      else if (act.startsWith('color-')) {
+        const map = { yellow:'#fef08a', pink:'#fbcfe8', blue:'#bfdbfe', green:'#bbf7d0', orange:'#fed7aa', purple:'#ddd6fe' };
+        state.objects.forEach(o => { if (state.selectedIds.has(o.id) && o.type === 'sticky') o.fill = map[act.replace('color-','')]; });
+        pushHistory(); render();
+      }
+      closeContextMenu();
+    });
+  });
+}
+function closeContextMenu() {
+  document.querySelectorAll('.context-menu').forEach(n => n.remove());
+}
+
+function duplicateSelected() {
+  const newIds = new Set();
+  state.objects.filter(o => state.selectedIds.has(o.id)).forEach(o => {
+    const clone = JSON.parse(JSON.stringify(o));
+    clone.id = uid();
+    clone.x += 30; clone.y += 30;
+    state.objects.push(clone);
+    newIds.add(clone.id);
+  });
+  state.selectedIds = newIds;
+  pushHistory();
+  render();
+}
+function bringToFront() {
+  const sel = state.objects.filter(o => state.selectedIds.has(o.id));
+  state.objects = state.objects.filter(o => !state.selectedIds.has(o.id)).concat(sel);
+  pushHistory();
+  render();
+}
+function sendToBack() {
+  const sel = state.objects.filter(o => state.selectedIds.has(o.id));
+  state.objects = sel.concat(state.objects.filter(o => !state.selectedIds.has(o.id)));
+  pushHistory();
+  render();
+}
+
+// ============================================================
+// Image upload
+// ============================================================
+imageInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const src = ev.target.result;
+    const img = new Image();
+    img.onload = () => {
+      const maxW = 400;
+      const ratio = img.height / img.width;
+      const w = Math.min(maxW, img.width);
+      const h = w * ratio;
+      const wp = state.lastMouseWorld;
+      addObject({
+        id: uid(), type: 'image',
+        x: wp.x - w / 2, y: wp.y - h / 2,
+        w, h, src
+      });
+    };
+    img.src = src;
+  };
+  reader.readAsDataURL(file);
+  imageInput.value = '';
+});
+
+// ============================================================
+// Add object
+// ============================================================
+function addObject(obj) {
+  state.objects.push(obj);
+  state.selectedIds.clear();
+  state.selectedIds.add(obj.id);
+  pushHistory();
+  render();
+}
+
+// ============================================================
+// Toolbar
+// ============================================================
+const toolButtons = document.querySelectorAll('[data-tool]');
+function setTool(tool) {
+  state.tool = tool;
+  toolButtons.forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
+  viewport.style.cursor = tool === 'pan' ? 'grab' : (tool === 'select' ? 'default' : 'crosshair');
+  const colorGroup = document.getElementById('colorGroup');
+  colorGroup.style.opacity = (tool === 'pen' || tool === 'rect' || tool === 'ellipse' || tool === 'arrow' || tool === 'sticky' || tool === 'text') ? '1' : '0.4';
+  render();
+}
+toolButtons.forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+
+document.getElementById('strokeWidth').addEventListener('input', (e) => {
+  state.size = parseInt(e.target.value, 10);
+  document.getElementById('strokeWidthValue').textContent = state.size;
+});
+
+document.querySelectorAll('.color-swatch').forEach(sw => {
+  sw.addEventListener('click', () => {
+    state.color = sw.dataset.color;
+    document.querySelectorAll('.color-swatch').forEach(s => s.classList.toggle('active', s === sw));
+  });
+});
+
+document.getElementById('undoBtn').addEventListener('click', undo);
+document.getElementById('redoBtn').addEventListener('click', redo);
+document.getElementById('clearBtn').addEventListener('click', () => {
+  if (!confirm('Clear entire board? This cannot be undone except via Undo.')) return;
+  state.objects = [];
+  state.connectors = [];
+  state.selectedIds.clear();
+  pushHistory();
+  render();
+});
+document.getElementById('exportBtn').addEventListener('click', exportPNG);
+document.getElementById('zoomIn').addEventListener('click', () => zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1.2));
+document.getElementById('zoomOut').addEventListener('click', () => zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1 / 1.2));
+document.getElementById('zoomReset').addEventListener('click', () => {
+  state.scale = 1; state.panX = 0; state.panY = 0; applyView();
+});
+
+// ============================================================
+// Export
+// ============================================================
+function exportPNG() {
+  const bounds = getContentBounds();
+  const padding = 60;
+  const w = Math.max(bounds.w + padding * 2, 800);
+  const h = Math.max(bounds.h + padding * 2, 600);
+  const temp = document.createElement('canvas');
+  temp.width = w;
+  temp.height = h;
+  const tctx = temp.getContext('2d');
+  tctx.fillStyle = '#ffffff';
+  tctx.fillRect(0, 0, w, h);
+  tctx.save();
+  tctx.translate(-bounds.x + padding, -bounds.y + padding);
+
+  // Strokes & shapes
+  state.objects.forEach(obj => {
+    if (obj.type === 'stroke') {
+      tctx.strokeStyle = obj.color;
+      tctx.lineWidth = obj.size;
+      tctx.beginPath();
+      if (obj.points.length === 1) {
+        tctx.arc(obj.points[0].x, obj.points[0].y, obj.size / 2, 0, Math.PI * 2);
+        tctx.fillStyle = obj.color; tctx.fill();
+      } else {
+        tctx.moveTo(obj.points[0].x, obj.points[0].y);
+        for (let i = 1; i < obj.points.length; i++) tctx.lineTo(obj.points[i].x, obj.points[i].y);
+        tctx.stroke();
+      }
+    } else if (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'arrow') {
+      drawShape(tctx, { ...obj, color: obj.color });
+    } else if (obj.type === 'frame') {
+      tctx.strokeStyle = '#94a3b8';
+      tctx.lineWidth = 2;
+      tctx.setLineDash([8, 6]);
+      tctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
+      tctx.setLineDash([]);
+      tctx.fillStyle = '#475569';
+      tctx.font = '600 12px Inter, sans-serif';
+      tctx.fillText(obj.name || 'Frame', obj.x + 8, obj.y - 8);
+    }
+  });
+
+  // Connectors
+  state.connectors.forEach(c => {
+    const from = getObject(c.from), to = getObject(c.to);
+    if (!from || !to) return;
+    const p1 = getObjectCenter(from), p2 = getObjectCenter(to);
+    tctx.strokeStyle = c.color || '#64748b';
+    tctx.lineWidth = c.size || 2;
+    tctx.beginPath();
+    const mx = (p1.x + p2.x) / 2;
+    tctx.moveTo(p1.x, p1.y);
+    tctx.bezierCurveTo(mx, p1.y, mx, p2.y, p2.x, p2.y);
+    tctx.stroke();
+  });
+
+  // DOM-type objects
+  state.objects.forEach(obj => {
+    if (obj.type === 'sticky' || obj.type === 'text' || obj.type === 'image') {
+      const b = getObjectBounds(obj);
+      if (obj.type === 'sticky') {
+        tctx.fillStyle = obj.fill || '#fef08a';
+        tctx.fillRect(b.x, b.y, b.w, b.h);
+        tctx.fillStyle = obj.textColor || '#1f2937';
+        tctx.font = '14px Inter, sans-serif';
+        tctx.textBaseline = 'top';
+        wrapText(tctx, obj.text || '', b.x + 10, b.y + 10, b.w - 20, 18);
+      } else if (obj.type === 'text') {
+        tctx.fillStyle = obj.color || '#111827';
+        tctx.font = (obj.fontSize || 18) + 'px Inter, sans-serif';
+        tctx.textBaseline = 'top';
+        wrapText(tctx, obj.text || '', b.x + 4, b.y + 4, b.w - 8, (obj.fontSize || 18) * 1.3);
+      } else if (obj.type === 'image' && obj.src) {
+        // We can't synchronously draw a dataURL image here in export; render placeholder box
+        tctx.fillStyle = '#e2e8f0';
+        tctx.fillRect(b.x, b.y, b.w, b.h);
+        tctx.strokeStyle = '#94a3b8';
+        tctx.strokeRect(b.x, b.y, b.w, b.h);
+        tctx.fillStyle = '#64748b';
+        tctx.font = '12px Inter, sans-serif';
+        tctx.fillText('[image]', b.x + 8, b.y + 16);
+      }
+    }
+  });
+
+  tctx.restore();
+  const link = document.createElement('a');
+  link.download = 'miro-lite-board.png';
+  link.href = temp.toDataURL('image/png');
+  link.click();
+}
+
+function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+  const paragraphs = text.split('\n');
+  let yy = y;
+  paragraphs.forEach(para => {
+    const words = para.split(' ');
+    let line = '';
+    words.forEach(word => {
+      const test = line + word + ' ';
+      if (ctx.measureText(test).width > maxWidth && line) {
+        ctx.fillText(line, x, yy);
+        line = word + ' ';
+        yy += lineHeight;
+      } else {
+        line = test;
+      }
+    });
+    ctx.fillText(line, x, yy);
+    yy += lineHeight;
+  });
+}
+
+function getContentBounds() {
+  if (state.objects.length === 0) return { x: 0, y: 0, w: 800, h: 600 };
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  state.objects.forEach(o => {
+    const b = getObjectBounds(o);
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  });
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+// ============================================================
+// Hint
+// ============================================================
+function updateHint() {
+  const hint = document.getElementById('hintText');
+  const hints = {
+    select: 'Click to select · Shift+click multi-select · Drag to move · Delete to remove',
+    pan: 'Drag to pan · Scroll to zoom',
+    pen: 'Draw freely on the canvas',
+    eraser: 'Drag over strokes to erase',
+    sticky: 'Click to place a sticky note',
+    text: 'Click to place a text box',
+    rect: 'Drag to draw a rectangle',
+    ellipse: 'Drag to draw an ellipse',
+    arrow: 'Drag to draw an arrow',
+    connect: 'Select objects, then drag from a blue dot to another object',
+    frame: 'Drag to create a frame (label is editable)',
+    image: 'Click anywhere to place an image'
+  };
+  hint.textContent = hints[state.tool] || '';
+}
+
+// ============================================================
+// Init
+// ============================================================
+pushHistory();
+render();
+setTool('select');
+
+// Debug hook
+window.__board = state;
+
+})();
+</script>
+</body>
+</html>

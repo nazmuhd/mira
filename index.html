@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Untitled board — Miro</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23FFD02F'/%3E%3Cpath d='M8 23.5V10.2c0-.6.7-1 1.2-.6l4.6 4.2c.3.3.8.3 1.1 0l4.6-4.2c.5-.4 1.2 0 1.2.6v13.3' fill='none' stroke='%23050038' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+</head>
+<body class="h-full">
+  <div id="app" class="relative h-full w-full overflow-hidden">
+    <canvas id="boardGl" class="absolute inset-0 block h-full w-full pointer-events-none" aria-hidden="true"></canvas>
+    <canvas id="boardVector" class="absolute inset-0 block h-full w-full pointer-events-none" aria-hidden="true"></canvas>
+    <canvas id="board" class="absolute inset-0 block h-full w-full touch-none" tabindex="0" role="application" aria-roledescription="whiteboard" aria-label="Whiteboard canvas" aria-describedby="boardHelp" aria-keyshortcuts="Tab Shift+Tab Enter Delete Escape ArrowUp ArrowDown ArrowLeft ArrowRight Alt+ArrowLeft Alt+ArrowRight"></canvas>
+    <p id="boardHelp" class="sr-only">Arrow keys move the selection, Alt plus Shift plus arrow keys resize it, Alt plus left or right cycles objects, and Escape clears the selection.</p>
+
+    <!-- Top bar -->
+    <header id="topbar" class="topbar">
+      <div class="flex min-w-0 items-center gap-1.5">
+        <button id="logoBtn" class="logo-btn" aria-label="Board menu" data-tip="Board menu">
+          <svg viewBox="0 0 32 32" width="40" height="40" aria-hidden="true">
+            <rect width="32" height="32" rx="6" fill="#FFD02F" />
+            <g transform="translate(1.65 1.1775) scale(1 0.9)">
+              <path d="M8 23.5V10.2c0-.6.7-1 1.2-.6l4.6 4.2c.3.3.8.3 1.1 0l4.6-4.2c.5-.4 1.2 0 1.2.6v13.3"
+                fill="none" stroke="#050038" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+            </g>
+          </svg>
+        </button>
+        <div class="topbar-sep"></div>
+        <input id="boardTitle" class="board-title" value="Untitled board" maxlength="80" spellcheck="false"
+          aria-label="Board name" />
+        <button id="starBtn" class="icon-btn star-btn" data-tip="Favorite board" aria-label="Favorite board" aria-pressed="false">
+          <span data-icon="star" data-size="17"></span>
+        </button>
+        <button id="boardMenuBtn" class="icon-btn" data-tip="Board options" aria-label="Board options">
+          <span data-icon="chevron-down" data-size="17"></span>
+        </button>
+      </div>
+
+      <div class="ml-auto flex items-center gap-2">
+        <button id="themeBtn" class="icon-btn theme-btn" data-tip="Switch to dark mode" aria-label="Toggle dark mode" aria-pressed="false">
+          <span class="theme-icon theme-icon-sun" data-icon="sun" data-size="17"></span>
+          <span class="theme-icon theme-icon-moon" data-icon="moon" data-size="17"></span>
+        </button>
+        <button id="searchBtn" class="icon-btn" data-tip="Search board (Ctrl+F)" aria-label="Search board">
+          <span data-icon="search" data-size="17"></span>
+        </button>
+        <button id="presentBtn" class="topbar-btn">
+          <span data-icon="play" data-size="15"></span>
+          <span class="topbar-btn-label">Present</span>
+        </button>
+        <button id="exportBtn" class="topbar-btn">
+          <span data-icon="download" data-size="16"></span>
+          <span class="topbar-btn-label">Export</span>
+          <span data-icon="chevron-down" data-size="14"></span>
+        </button>
+        <button id="shareBtn" class="btn btn-primary btn-sm">
+          <span data-icon="share-2" data-size="15"></span>
+          <span>Share</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Left tool rail -->
+    <nav id="toolrail" class="toolrail" aria-label="Tools">
+      <button class="rail-btn" data-tool="select" data-tip="Select (V)" aria-label="Select tool">
+        <span data-icon="mouse-pointer-2" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="lasso" data-tip="Lasso select (Q)" aria-label="Lasso select">
+        <span data-icon="lasso" data-size="20"></span>
+      </button>
+      <button id="templatesBtn" class="rail-btn" data-tip="Templates" aria-label="Templates">
+        <span data-icon="layout-template" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="sticky" data-tip="Sticky note (S)" aria-label="Sticky note tool">
+        <span data-icon="sticky-note" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="shape" id="shapeToolBtn" data-tip="Shapes (R)" aria-label="Shape tool">
+        <span data-icon="shapes" data-size="20"></span>
+        <i class="rail-caret"></i>
+      </button>
+      <button class="rail-btn" data-tool="text" data-tip="Text (T)" aria-label="Text tool">
+        <span data-icon="type" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="pen" data-tip="Pen (P)" aria-label="Pen tool">
+        <span data-icon="pen-tool" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="eraser" data-tip="Eraser (E)" aria-label="Eraser tool">
+        <span data-icon="eraser" data-size="20"></span>
+      </button>
+      <div class="rail-sep"></div>
+      <button class="rail-btn" data-tool="connect" data-tip="Connector (C)" aria-label="Connector tool">
+        <span data-icon="link-2" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="comment" data-tip="Comment (N)" aria-label="Comment tool">
+        <span data-icon="comment" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="frame" data-tip="Frame (F)" aria-label="Frame tool">
+        <span data-icon="scan" data-size="20"></span>
+      </button>
+      <button class="rail-btn" data-tool="image" data-tip="Upload image (I)" aria-label="Upload image">
+        <span data-icon="image-plus" data-size="20"></span>
+      </button>
+      <div class="rail-sep"></div>
+      <button class="rail-btn" data-tool="pan" data-tip="Hand (H)" aria-label="Hand tool">
+        <span data-icon="hand" data-size="20"></span>
+      </button>
+    </nav>
+
+    <!-- Zoom / history bar -->
+    <div id="zoombar" class="zoombar">
+      <button id="undoBtn" class="zoom-btn" data-tip="Undo (Ctrl+Z)" data-tip-pos="top" aria-label="Undo" disabled>
+        <span data-icon="undo-2" data-size="17"></span>
+      </button>
+      <button id="redoBtn" class="zoom-btn" data-tip="Redo (Ctrl+Shift+Z)" data-tip-pos="top" aria-label="Redo" disabled>
+        <span data-icon="redo-2" data-size="17"></span>
+      </button>
+      <span class="vsep"></span>
+      <button id="zoomOutBtn" class="zoom-btn" data-tip="Zoom out" data-tip-pos="top" aria-label="Zoom out">
+        <span data-icon="minus" data-size="17"></span>
+      </button>
+      <button id="zoomLabelBtn" class="zoom-label" data-tip="Zoom options" data-tip-pos="top" aria-label="Zoom options">
+        100%
+      </button>
+      <button id="zoomInBtn" class="zoom-btn" data-tip="Zoom in" data-tip-pos="top" aria-label="Zoom in">
+        <span data-icon="plus" data-size="17"></span>
+      </button>
+      <button id="fitBtn" class="zoom-btn" data-tip="Zoom to fit (Shift+1)" data-tip-pos="top" aria-label="Zoom to fit">
+        <span data-icon="maximize-2" data-size="17"></span>
+      </button>
+    </div>
+
+    <!-- Bottom-left -->
+    <div class="bottom-left">
+      <button id="helpBtn" class="round-btn" data-tip="Help &amp; shortcuts (?)" data-tip-pos="top" aria-label="Help and shortcuts">
+        <span data-icon="circle-help" data-size="18"></span>
+      </button>
+      <div id="hintPill" class="hint-pill">
+        <span class="hint-dot"></span>
+        <span id="hintText">Click to select · Shift+click to multi-select · Drag to move</span>
+      </div>
+    </div>
+
+    <!-- Bottom-right view tools -->
+    <div id="viewtools" class="viewtools">
+      <button id="timerBtn" class="zoom-btn" data-tip="Timer" data-tip-pos="top" aria-label="Timer">
+        <span data-icon="timer" data-size="17"></span>
+      </button>
+      <button id="reactionsBtn" class="zoom-btn" data-tip="Reactions &amp; stickers" data-tip-pos="top" aria-label="Reactions and stickers">
+        <span data-icon="smile" data-size="17"></span>
+      </button>
+      <button id="minimapBtn" class="zoom-btn" data-tip="Minimap" data-tip-pos="top" aria-label="Toggle minimap">
+        <span data-icon="map" data-size="17"></span>
+      </button>
+      <button id="layersBtn" class="zoom-btn" data-tip="Layers" data-tip-pos="top" aria-label="Toggle layers">
+        <span data-icon="layers" data-size="17"></span>
+      </button>
+    </div>
+
+    <!-- Floating selection toolbar (populated by JS) -->
+    <div id="selectionBar" class="selection-bar" hidden></div>
+
+    <div id="popoverLayer"></div>
+    <div id="modalLayer"></div>
+    <div id="editorLayer"></div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="a11yLive" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+    <div id="dropzone" class="dropzone" hidden>
+      <div class="dropzone-inner">
+        <span data-icon="image-plus" data-size="34"></span>
+        <div>Drop images to add them to the board</div>
+      </div>
+    </div>
+
+    <input type="file" id="imageInput" accept="image/*" multiple hidden />
+    <input type="file" id="jsonInput" accept="application/json,.json" hidden />
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

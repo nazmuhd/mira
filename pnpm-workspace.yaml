@@ -1,0 +1,4 @@
+minimumReleaseAgeExclude:
+  - lucide@1.84.0
+allowBuilds:
+  core-js: true
